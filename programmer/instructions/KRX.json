@@ -1,0 +1,17 @@
+{
+    "comment": "KRX differential receiver.",
+    "properties": {
+        "version": "1.0"
+    },
+    "steps": [
+        {
+            "comment": "Tag-Connect pin 1 (the programmer's detect pin, P8-43) is the MSPM0 NRST on the KRX, and there is no line to the BSL invoke pin. A blank part starts the BSL by itself; KRX firmware enters it when it comes out of reset and sees the programmer's I2C pull-ups. The KRX has no cape eeprom and no vendor image.",
+            "action": "flashMSPM0",
+            "nrst": "P8-43",
+            "binvoke": "none",
+            "firmware": "%PROGRAMMER%/krx-firmware.txt",
+            "skipVendorImage": true,
+            "message": "Flash MSPM0"
+        }
+    ]
+}
