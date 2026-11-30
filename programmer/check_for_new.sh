@@ -47,6 +47,18 @@ fi
 REPO_URL="${KLPROG_REPO_URL:-https://github.com/KulpLights/cape-eeproms}"
 FPPDIR="${FPPDIR:-/opt/fpp}"
 
+# A read-only mirror of this repo and of the release assets on kulplights.com,
+# for rigs that cannot reach GitHub (it is blocked or unusably slow from some
+# countries).  The repo is served over git's dumb HTTP protocol and the assets
+# keep GitHub's <tag>/<asset> layout.  It follows GitHub within minutes, and
+# the programmer binary is still checked against checksums.txt either way.
+MIRROR_GIT_URL="${KLPROG_MIRROR_GIT_URL:-https://kulplights.com/git/cape-eeproms.git}"
+MIRROR_RELEASES_URL="${KLPROG_MIRROR_RELEASES_URL:-https://kulplights.com/git/releases}"
+
+# Where this run gets its updates: "github" or "mirror", set by probe_online
+# and switched to "mirror" if a GitHub pull fails.
+SOURCE=""
+
 # A rig gets its clock from the cape's RTC, so a bench rig with no board on it -
 # or a dead cell - comes up in 1999 and every certificate reads as not yet
 # valid: curl fails with rc 60 and the box looks offline when it is not.  That
@@ -76,8 +88,19 @@ curl_get() {  # curl_get <outfile> <url> [extra curl args...]
 # download its own retries, all to arrive where we already are: use what is on
 # disk.  git's smart-http discovery endpoint is the same host and path the pull
 # needs, so this tests what actually has to work.
+#
+# GitHub first, then the mirror.  A dumb-HTTP repo serves info/refs as a plain
+# file, so the same path probes both.
 probe_online() {
-    curl_get /dev/null "${REPO_URL}/info/refs?service=git-upload-pack" --max-time 15
+    if curl_get /dev/null "${REPO_URL}/info/refs?service=git-upload-pack" --max-time 15; then
+        SOURCE="github"
+        return 0
+    fi
+    if curl_get /dev/null "${MIRROR_GIT_URL}/info/refs" --max-time 15; then
+        SOURCE="mirror"
+        return 0
+    fi
+    return 1
 }
 
 # FPP's images enable no wait-online service, so network-online.target is empty
@@ -133,7 +156,9 @@ for attempt in 1 2 3 4 5 6 7; do
     [ "$attempt" -lt 7 ] && sleep 3
 done
 if [ "$ONLINE" != "1" ]; then
-    echo "check_for_new: ${REPO_URL} is not reachable yet"
+    echo "check_for_new: neither ${REPO_URL} nor ${MIRROR_GIT_URL} is reachable yet"
+elif [ "$SOURCE" = "mirror" ]; then
+    echo "check_for_new: ${REPO_URL} is not reachable; updating from ${MIRROR_GIT_URL}"
 fi
 
 # Set the clock before anything else uses it.
@@ -152,8 +177,9 @@ fi
 # certificate and for making a log readable.  chrony refines it from there.
 sync_clock_from_server() {
     [ "$ONLINE" = "1" ] || return 0
-    local hdr srv now delta
-    hdr="$(curl -fsSI "${CURL_INSECURE[@]}" --connect-timeout 10 --max-time 20 "$REPO_URL" 2>/dev/null \
+    local hdr srv now delta url="$REPO_URL"
+    [ "$SOURCE" = "mirror" ] && url="${MIRROR_GIT_URL}/info/refs"
+    hdr="$(curl -fsSI "${CURL_INSECURE[@]}" --connect-timeout 10 --max-time 20 "$url" 2>/dev/null \
            | tr -d '\r' | awk 'tolower($1) == "date:" { sub(/^[^:]*: /, ""); print; exit }')"
     [ -n "$hdr" ] || return 0
     srv="$(date -u -d "$hdr" +%s 2>/dev/null)" || return 0
@@ -179,14 +205,37 @@ sync_clock_from_server
 SELF="${BASH_SOURCE[0]:-$0}"
 SELF_SUM_BEFORE="$(sha256sum "$SELF" 2>/dev/null | cut -d' ' -f1)"
 
-if [ "$ONLINE" = "1" ]; then
-    for i in {1..10}; do
-        sudo -u fpp git -c http.sslVerify=false pull -f --rebase
-        if [ $? -eq 0 ]; then
+# The low-speed limit ends a transfer that has stalled, which is how a filtered
+# connection to GitHub tends to fail, rather than leaving it hung for minutes.
+git_pull() {  # git_pull [<url> <branch>]
+    sudo -u fpp git -c http.sslVerify=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+        pull -f --rebase "$@"
+}
+PULLED=0
+if [ "$ONLINE" = "1" ] && [ "$SOURCE" = "github" ]; then
+    for i in {1..5}; do
+        if git_pull; then
+            PULLED=1
             break
         fi
         sleep 2
     done
+    if [ "$PULLED" != "1" ]; then
+        echo "check_for_new: could not pull from ${REPO_URL}; trying ${MIRROR_GIT_URL}"
+    fi
+fi
+# The mirror is pulled by URL, so origin keeps pointing at GitHub and a rig
+# that can reach it again goes back to it on its own.
+if [ "$ONLINE" = "1" ] && [ "$PULLED" != "1" ]; then
+    for i in {1..5}; do
+        if git_pull "$MIRROR_GIT_URL" main; then
+            PULLED=1
+            SOURCE="mirror"
+            break
+        fi
+        sleep 2
+    done
+    [ "$PULLED" = "1" ] || echo "check_for_new: could not pull from ${MIRROR_GIT_URL} either; keeping what is on disk"
 fi
 
 # KPROG_REEXECED bounds this to a single re-exec: a script that somehow differs
@@ -298,8 +347,22 @@ if [ -z "$MAJ" ]; then
 fi
 
 ASSET="kl-programmer-oled-${PLAT}-${MAJ}.gz"
-URL="${REPO_URL}/releases/download/fpp${MAJ}/${ASSET}"
-SUMSURL="${REPO_URL}/releases/download/fpp${MAJ}/checksums.txt"
+
+# The release assets come from GitHub or the mirror, whichever the pull used
+# first, then the other.  A rig can reach github.com and still not GitHub's
+# asset host, so falling back here is separate from falling back for the pull.
+# checksums.txt and the binary are taken from the same place.
+if [ "$SOURCE" = "mirror" ]; then
+    REL_BASES=("${MIRROR_RELEASES_URL}/fpp${MAJ}" "${REPO_URL}/releases/download/fpp${MAJ}")
+else
+    REL_BASES=("${REPO_URL}/releases/download/fpp${MAJ}" "${MIRROR_RELEASES_URL}/fpp${MAJ}")
+fi
+set_release_base() {
+    REL_BASE="$1"
+    URL="${REL_BASE}/${ASSET}"
+    SUMSURL="${REL_BASE}/checksums.txt"
+}
+set_release_base "${REL_BASES[0]}"
 
 # What is installed, if it still runs.  The marker's platform/major half goes
 # stale when a rig's card is reimaged onto another FPP major: the binary then
@@ -345,7 +408,16 @@ trap 'rm -f "$TMP" "${TMP%.gz}" "$SUMS"' EXIT
 # release, or a fetch that failed) fall through to downloading the binary and
 # comparing that.
 EXPECTED=""
-if curl_get "$SUMS" "$SUMSURL" --retry 3 --max-time 60; then
+SUMS_OK=0
+for BASE in "${REL_BASES[@]}"; do
+    if curl_get "$SUMS" "${BASE}/checksums.txt" --retry 2 --max-time 30; then
+        set_release_base "$BASE"
+        SUMS_OK=1
+        break
+    fi
+    echo "check_for_new: could not fetch ${BASE}/checksums.txt" >&2
+done
+if [ "$SUMS_OK" = "1" ]; then
     EXPECTED="$(awk -v a="$ASSET" '$2 == a { print tolower($1); exit }' "$SUMS")"
     if [ -n "$EXPECTED" ] && [ -n "$INSTALLED" ] && [ "$EXPECTED" = "$INSTALLED" ]; then
         echo "check_for_new: ${PLAT} programmer for FPP ${MAJ} is current"
@@ -357,9 +429,26 @@ fi
 # Verify before the download can replace a working binary.  The binaries and
 # checksums.txt are separate assets, so a fetch landing mid-publish can see a
 # mismatched pair; one re-fetch of both resolves that.
+# Download the binary from REL_BASE, or failing that from the other source,
+# re-reading checksums.txt there so the pair still comes from one place.
+download_binary() {
+    curl_get "$TMP" "$URL" --retry 3 --max-time 300 && return 0
+    local base
+    for base in "${REL_BASES[@]}"; do
+        [ "$base" = "$REL_BASE" ] && continue
+        echo "check_for_new: could not download ${URL}; trying ${base}" >&2
+        set_release_base "$base"
+        if curl_get "$SUMS" "$SUMSURL" --retry 2 --max-time 30; then
+            EXPECTED="$(awk -v a="$ASSET" '$2 == a { print tolower($1); exit }' "$SUMS")"
+        fi
+        curl_get "$TMP" "$URL" --retry 3 --max-time 300 && return 0
+    done
+    return 1
+}
+
 VERIFY="pending"
 for ATTEMPT in 1 2; do
-    if ! curl_get "$TMP" "$URL" --retry 3 --max-time 300; then
+    if ! download_binary; then
         echo "check_for_new: could not download ${URL}" >&2
         if loads "$TARGET"; then
             echo "check_for_new: keeping the installed programmer.local" >&2
