@@ -482,10 +482,10 @@
         "PocketScroller": {
             "description": "Panel Cape for PocketBeagle",
             "versions": {
-                "1.2 (White)": {
+                "1.2/2.x (White)": {
                     "url": "https://kulplights.com/firmwares/PocketScroller/PocketScroller-1.2-W-eeprom.bin"
                 },
-                "1.2 (Blue/Yellow)": {
+                "1.2/2.x (Blue/Yellow)": {
                     "url": "https://kulplights.com/firmwares/PocketScroller/PocketScroller-1.2-Y-eeprom.bin"
                 },
                 "3.0": {
