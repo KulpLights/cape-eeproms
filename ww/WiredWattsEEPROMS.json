@@ -196,6 +196,10 @@
                 "Hardware Version 4.0 / EEPROM 4.0.2": {
                     "url": "https://wiredwatts.com/firmwares/K8-Max/K8-Max-4.0-eeprom.bin",
                     "notes": "Fixes issues with back/enter buttons being reversed. Exp7/8 reversed."
+                },
+                "Hardware Version 4.1 / EEPROM 4.1.1": {
+                    "url": "https://wiredwatts.com/firmwares/K8-Max/K8-Max-4.1.1-eeprom.bin",
+                    "notes": "For hardware revision 4.1 boards. Cape audio (PCM5102A) works and the DAC mute line is named in cape-info as mutePin."
                 }
             },
             "location": "eeprom",
@@ -209,6 +213,10 @@
                 "Hardware Version 4.0 / EEPROM 4.0.1": {
                     "url": "https://wiredwatts.com/firmwares/K8-Pro/K8-Pro-4.0-eeprom.bin",
                     "notes": ""
+                },
+                "Hardware Version 4.1 / EEPROM 4.1.1": {
+                    "url": "https://wiredwatts.com/firmwares/K8-Pro/K8-Pro-4.1.1-eeprom.bin",
+                    "notes": "For hardware revision 4.1 boards. Cape audio (PCM5102A) works and the DAC mute line is named in cape-info as mutePin."
                 }
             },
             "location": "eeprom",
@@ -296,6 +304,10 @@
                 "Hardware Version 4.0 / EEPROM 4.0.3": {
                     "url": "https://wiredwatts.com/firmwares/K32-Pro/K32-Pro-4.0.3-eeprom.bin",
                     "notes": "Exp 7 and Exp 8 on the expansion header were swapped."
+                },
+                "Hardware Version 4.1 / EEPROM 4.1.1": {
+                    "url": "https://wiredwatts.com/firmwares/K32-Pro/K32-Pro-4.1.1-eeprom.bin",
+                    "notes": "For hardware revision 4.1 boards. Cape audio (PCM5102A) works and the DAC mute line is named in cape-info as mutePin."
                 }
             },
             "location": "eeprom",
